@@ -1,0 +1,31 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 16
+VisualStudioVersion = 16.0.34902.97
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Automação-CCMS", "Automação-CCMS\Automação-CCMS.csproj", "{9EEE694E-8C4F-42E0-9CBF-1253755B1EE1}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TP_Automation.CCMS.Robots", "TP_Automation.CCMS.Robots\TP_Automation.CCMS.Robots.csproj", "{23ACA192-6C37-42EB-8D72-61F2510D6981}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{9EEE694E-8C4F-42E0-9CBF-1253755B1EE1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9EEE694E-8C4F-42E0-9CBF-1253755B1EE1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9EEE694E-8C4F-42E0-9CBF-1253755B1EE1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9EEE694E-8C4F-42E0-9CBF-1253755B1EE1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{23ACA192-6C37-42EB-8D72-61F2510D6981}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{23ACA192-6C37-42EB-8D72-61F2510D6981}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{23ACA192-6C37-42EB-8D72-61F2510D6981}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{23ACA192-6C37-42EB-8D72-61F2510D6981}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {FD5D0C33-3E62-465B-929F-2DEAD4D6B133}
+	EndGlobalSection
+EndGlobal
