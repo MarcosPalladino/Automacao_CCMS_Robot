@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Net;
-using System.Text;
 using Newtonsoft.Json;
 using TP_Automation.CCMS.Robots.Model;
 using TP_Automation.CCMS.Robots.Result;
@@ -21,45 +19,64 @@ namespace TP_Automation.CCMS.Robots.Request
                 if (!Request_LoginPage(out response))
                 {
                     loginResult.ProcessOk = false;
-                    loginResult.Msg = "Falha ao enviar o request da tela inicial";
+                    loginResult.Msg = BuildRequestErrorMessage("Falha ao enviar o request da tela inicial");
                     return loginResult;
                 }
+
                 string responseBody = GetResponseBody(response);
                 response.Close();
+
                 if (!Request_PostLogin(user, pass, out response))
                 {
                     loginResult.ProcessOk = false;
-                    loginResult.Msg = "Falha ao enviar o POST de autenticação";
+                    loginResult.Msg = BuildRequestErrorMessage("Falha ao enviar o POST de autenticacao");
                     return loginResult;
                 }
+
                 responseBody = GetResponseBody(response);
                 response.Close();
+
                 if (!Request_Index(out response))
                 {
                     loginResult.ProcessOk = false;
-                    loginResult.Msg = "Falha ao enviar o request pós login";
+                    loginResult.Msg = BuildRequestErrorMessage("Falha ao enviar o request pos-login");
                     return loginResult;
                 }
+
                 responseBody = GetResponseBody(response);
                 response.Close();
-                string text = responseBody.Substring(responseBody.IndexOf("{\"frmView\""));
-                text = text.Substring(0, text.IndexOf("};") + 1);
-                FormJson formJson = JsonConvert.DeserializeObject<FormJson>(text);
+
+                string formJsonText = GetFormJson(responseBody);
+                if (string.IsNullOrEmpty(formJsonText))
+                {
+                    loginResult.ProcessOk = false;
+                    loginResult.Msg = BuildUnexpectedResponseMessage("Falha ao localizar os dados da sessao apos login. Verifique usuario/senha, VPN/rede e permissoes no CCMS", responseBody);
+                    return loginResult;
+                }
+
+                FormJson formJson = JsonConvert.DeserializeObject<FormJson>(formJsonText);
+                if (formJson?.CurrentUserInfo == null || string.IsNullOrWhiteSpace(formJson.CurrentUserInfo.Ident))
+                {
+                    loginResult.ProcessOk = false;
+                    loginResult.Msg = "Falha ao identificar o usuario logado na resposta do CCMS";
+                    return loginResult;
+                }
+
                 if (!Request_Home(formJson.CurrentUserInfo.Ident, out response))
                 {
                     loginResult.ProcessOk = false;
-                    loginResult.Msg = "Falha ao enviar o request de home page do CCMS";
+                    loginResult.Msg = BuildRequestErrorMessage("Falha ao enviar o request de home page do CCMS");
                     return loginResult;
                 }
+
                 responseBody = GetResponseBody(response);
                 response.Close();
+
                 loginResult.Sessao = cookieContainer;
                 loginResult.Mensagens = new List<Mensagem>();
 
-                responseBody = responseBody.Replace("\"\"", "\"");
-
-                HomeJson homeJson = JsonConvert.DeserializeObject<HomeJson>(responseBody);
-                if (homeJson != null && homeJson.Result != null && homeJson.Result.Messages != null)
+                HomeJson homeJson = DeserializeHomeJson(responseBody);
+                if (homeJson?.Result?.Messages != null)
                 {
                     foreach (ResultMessage message in homeJson.Result.Messages)
                     {
@@ -67,18 +84,28 @@ namespace TP_Automation.CCMS.Robots.Request
                         {
                             continue;
                         }
+
                         foreach (PurpleMessage item in message.Message)
                         {
-                            Mensagem mensagem = new Mensagem();
-                            mensagem.Ident = item.Anchor.Data.Ident;
-                            mensagem.EmployeeIdent = item.EmployeeIdent.ToString();
-                            mensagem.Data = Convert.ToDateTime(item.WhenFull.ToString("yyyy-MM-dd HH:mm:ss"));
-                            mensagem.Titulo = item.Message.Subject;
-                            mensagem.NecessitaConfirmacaoDeLeitura = item.Message.From.Contains("Needs Acknowledged");
+                            if (item?.Anchor?.Data == null || item.Message == null)
+                            {
+                                continue;
+                            }
+
+                            Mensagem mensagem = new Mensagem
+                            {
+                                Ident = item.Anchor.Data.Ident,
+                                EmployeeIdent = item.EmployeeIdent.ToString(),
+                                Data = Convert.ToDateTime(item.WhenFull.ToString("yyyy-MM-dd HH:mm:ss")),
+                                Titulo = item.Message.Subject,
+                                NecessitaConfirmacaoDeLeitura = item.Message.From?.Contains("Needs Acknowledged") ?? false
+                            };
+
                             loginResult.Mensagens.Add(mensagem);
                         }
                     }
                 }
+
                 loginResult.ProcessOk = true;
             }
             catch (Exception ex)
@@ -86,194 +113,91 @@ namespace TP_Automation.CCMS.Robots.Request
                 loginResult.ProcessOk = false;
                 loginResult.MsgCatch = ex.Message;
             }
+
             return loginResult;
         }
 
         private bool Request_LoginPage(out HttpWebResponse response)
         {
-            response = null;
-            try
-            {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls12;
-                HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create("https://www.seadc.ccms.teleperformance.com/");
-                httpWebRequest.KeepAlive = true;
-                httpWebRequest.Headers.Add("sec-ch-ua", "\"Google Chrome\";v=\"89\", \"Chromium\";v=\"89\", \";Not A Brand\";v=\"99\"");
-                httpWebRequest.Headers.Add("sec-ch-ua-mobile", "?0");
-                httpWebRequest.Headers.Add("Upgrade-Insecure-Requests", "1");
-                httpWebRequest.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.82 Safari/537.36";
-                httpWebRequest.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9";
-                httpWebRequest.Headers.Add("Sec-Fetch-Site", "none");
-                httpWebRequest.Headers.Add("Sec-Fetch-Mode", "navigate");
-                httpWebRequest.Headers.Add("Sec-Fetch-User", "?1");
-                httpWebRequest.Headers.Add("Sec-Fetch-Dest", "document");
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptEncoding, "gzip, deflate, br");
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-BR,pt;q=0.9");
-                httpWebRequest.CookieContainer = cookieContainer;
-                response = (HttpWebResponse)httpWebRequest.GetResponse();
-            }
-            catch (WebException ex)
-            {
-                if (ex.Status != WebExceptionStatus.ProtocolError)
-                {
-                    return false;
-                }
-                response = (HttpWebResponse)ex.Response;
-            }
-            catch (Exception)
-            {
-                if (response != null)
-                {
-                    response.Close();
-                }
-                return false;
-            }
-            return true;
+            HttpWebRequest request = CreateRequest("/");
+            ApplyNavigationHeaders(request, "none", true);
+            request.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-BR,pt;q=0.9");
+
+            return TryGetResponse(request, out response);
         }
 
         private bool Request_PostLogin(string user, string pass, out HttpWebResponse response)
         {
-            response = null;
-            try
-            {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls12;
-                HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create("https://www.seadc.ccms.teleperformance.com/auth/LOGIN");
-                httpWebRequest.KeepAlive = true;
-                httpWebRequest.Headers.Set(HttpRequestHeader.CacheControl, "max-age=0");
-                httpWebRequest.Headers.Add("sec-ch-ua", "\"Google Chrome\";v=\"89\", \"Chromium\";v=\"89\", \";Not A Brand\";v=\"99\"");
-                httpWebRequest.Headers.Add("sec-ch-ua-mobile", "?0");
-                httpWebRequest.Headers.Add("Upgrade-Insecure-Requests", "1");
-                httpWebRequest.Headers.Add("Origin", "https://www.seadc.ccms.teleperformance.com");
-                httpWebRequest.ContentType = "application/x-www-form-urlencoded";
-                httpWebRequest.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.82 Safari/537.36";
-                httpWebRequest.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9";
-                httpWebRequest.Headers.Add("Sec-Fetch-Site", "same-origin");
-                httpWebRequest.Headers.Add("Sec-Fetch-Mode", "navigate");
-                httpWebRequest.Headers.Add("Sec-Fetch-User", "?1");
-                httpWebRequest.Headers.Add("Sec-Fetch-Dest", "document");
-                httpWebRequest.Referer = "https://www.seadc.ccms.teleperformance.com/index.html";
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptEncoding, "gzip, deflate, br, zstd");
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-PT,pt;q=0.9,en-US;q=0.8,en;q=0.7");
-                httpWebRequest.CookieContainer = cookieContainer;
-                httpWebRequest.Method = "POST";
-                httpWebRequest.ServicePoint.Expect100Continue = false;
-                string s = @"destination=%2Fccms-bin%2Floading.pl%3Flocation%3D%252Fcgi-bin%252Fhome.pl&credential_0=" + user + "&credential_1=" + pass;
-                byte[] bytes = Encoding.UTF8.GetBytes(s);
-                httpWebRequest.ContentLength = bytes.Length;
-                Stream requestStream = httpWebRequest.GetRequestStream();
-                requestStream.Write(bytes, 0, bytes.Length);
-                requestStream.Close();
-                response = (HttpWebResponse)httpWebRequest.GetResponse();
-            }
-            catch (WebException ex)
-            {
-                if (ex.Status != WebExceptionStatus.ProtocolError)
-                {
-                    return false;
-                }
-                response = (HttpWebResponse)ex.Response;
-            }
-            catch (Exception)
-            {
-                if (response != null)
-                {
-                    response.Close();
-                }
-                return false;
-            }
-            return true;
+            HttpWebRequest request = CreateRequest("/auth/LOGIN");
+            request.Method = "POST";
+            request.Headers.Set(HttpRequestHeader.CacheControl, "max-age=0");
+            request.ContentType = "application/x-www-form-urlencoded";
+            request.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-PT,pt;q=0.9,en-US;q=0.8,en;q=0.7");
+            SetOrigin(request);
+            SetReferer(request, "/index.html");
+            ApplyNavigationHeaders(request, "same-origin", true);
+
+            string body = "destination=%2Fccms-bin%2Floading.pl%3Flocation%3D%252Fcgi-bin%252Fhome.pl&credential_0=" + UrlEncode(user) + "&credential_1=" + UrlEncode(pass);
+            WriteRequestBody(request, body);
+
+            return TryGetResponse(request, out response);
         }
 
         private bool Request_Index(out HttpWebResponse response)
         {
-            response = null;
-            try
-            {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls12;
-                HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create("https://www.seadc.ccms.teleperformance.com/cgi-bin/home.pl");
-                httpWebRequest.KeepAlive = true;
-                httpWebRequest.Headers.Add("sec-ch-ua", "\"Google Chrome\";v=\"95\", \"Chromium\";v=\"95\", \";Not A Brand\";v=\"99\"");
-                httpWebRequest.Headers.Add("sec-ch-ua-mobile", "?0");
-                httpWebRequest.Headers.Add("sec-ch-ua-platform", "\"Windows\"");
-                httpWebRequest.Headers.Add("Upgrade-Insecure-Requests", "1");
-                httpWebRequest.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/95.0.4638.69 Safari/537.36";
-                httpWebRequest.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9";
-                httpWebRequest.Headers.Add("Sec-Fetch-Site", "same-origin");
-                httpWebRequest.Headers.Add("Sec-Fetch-Mode", "navigate");
-                httpWebRequest.Headers.Add("Sec-Fetch-Dest", "document");
-                httpWebRequest.Referer = "https://www.seadc.ccms.teleperformance.com/ccms-bin/loading.pl?location=%2Fcgi-bin%2Fhome.pl";
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptEncoding, "gzip, deflate, br");
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-BR,pt;q=0.9");
-                httpWebRequest.CookieContainer = cookieContainer;
-                response = (HttpWebResponse)httpWebRequest.GetResponse();
-            }
-            catch (WebException ex)
-            {
-                if (ex.Status != WebExceptionStatus.ProtocolError)
-                {
-                    return false;
-                }
-                response = (HttpWebResponse)ex.Response;
-            }
-            catch (Exception)
-            {
-                if (response != null)
-                {
-                    response.Close();
-                }
-                return false;
-            }
-            return true;
+            HttpWebRequest request = CreateRequest("/cgi-bin/home.pl");
+            ApplyNavigationHeaders(request, "same-origin");
+            request.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-BR,pt;q=0.9");
+            SetReferer(request, "/ccms-bin/loading.pl?location=%2Fcgi-bin%2Fhome.pl");
+
+            return TryGetResponse(request, out response);
         }
 
         private bool Request_Home(string employeeIdent, out HttpWebResponse response)
         {
-            response = null;
-            try
+            HttpWebRequest request = CreateRequest("/ccms-bin/home.pl");
+            request.Method = "POST";
+            ApplyAjaxHeaders(request, "application/json");
+            request.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-BR,pt;q=0.9");
+            SetReferer(request, "/index.html");
+
+            string body = "{\"version\":\"1.1\",\"method\":\"PMC.Fetch\",\"params\":{\"sources\":\"EMPLOYEE-ACTION-FORM,CALIBRATION,EMPLOYEE-COMM-NEEDS-ACK,EMPLOYEE-COMM-NEEDS-UNREAD,EMPLOYEE-INFORMATION-EXCHANGE,EMPLOYEE-MONITOR,EMPLOYEE-OBSERVATION,EMPLOYEE-PA-COACHING,EMPLOYEE-SCHED-REQ,EMPLOYEE-SERVICE-ALT,EMPLOYEE-SERVICE-DESK,EMPLOYEE-SUPPORT-REQ,EMPLOYEE-SURVEY\",\"employee_ident\":" + employeeIdent + ",\"gmt_before\":" + GetSecondsTimeStamp() + ",\"message_id_not\":[],\"limit\":40},\"id\":" + GetTimeStamp() + "}";
+            WriteRequestBody(request, body);
+
+            return TryGetResponse(request, out response);
+        }
+
+        private string GetFormJson(string responseBody)
+        {
+            if (string.IsNullOrWhiteSpace(responseBody))
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls12;
-                HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create("https://www.seadc.ccms.teleperformance.com/ccms-bin/home.pl");
-                httpWebRequest.KeepAlive = true;
-                httpWebRequest.Headers.Add("sec-ch-ua", "\"Google Chrome\";v=\"89\", \"Chromium\";v=\"89\", \";Not A Brand\";v=\"99\"");
-                httpWebRequest.Accept = "application/json, text/javascript, */*; q=0.01";
-                httpWebRequest.Headers.Add("X-Requested-With", "XMLHttpRequest");
-                httpWebRequest.Headers.Add("sec-ch-ua-mobile", "?0");
-                httpWebRequest.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.82 Safari/537.36";
-                httpWebRequest.ContentType = "application/json";
-                httpWebRequest.Headers.Add("Origin", "https://www.seadc.ccms.teleperformance.com");
-                httpWebRequest.Headers.Add("Sec-Fetch-Site", "same-origin");
-                httpWebRequest.Headers.Add("Sec-Fetch-Mode", "cors");
-                httpWebRequest.Headers.Add("Sec-Fetch-Dest", "empty");
-                httpWebRequest.Referer = "https://www.seadc.ccms.teleperformance.com/index.html";
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptEncoding, "gzip, deflate, br");
-                httpWebRequest.Headers.Set(HttpRequestHeader.AcceptLanguage, "pt-BR,pt;q=0.9");
-                httpWebRequest.CookieContainer = cookieContainer;
-                httpWebRequest.Method = "POST";
-                httpWebRequest.ServicePoint.Expect100Continue = false;
-                string s = "{\"version\":\"1.1\",\"method\":\"PMC.Fetch\",\"params\":{\"sources\":\"EMPLOYEE-ACTION-FORM,CALIBRATION,EMPLOYEE-COMM-NEEDS-ACK,EMPLOYEE-COMM-NEEDS-UNREAD,EMPLOYEE-INFORMATION-EXCHANGE,EMPLOYEE-MONITOR,EMPLOYEE-OBSERVATION,EMPLOYEE-PA-COACHING,EMPLOYEE-SCHED-REQ,EMPLOYEE-SERVICE-ALT,EMPLOYEE-SERVICE-DESK,EMPLOYEE-SUPPORT-REQ,EMPLOYEE-SURVEY\",\"employee_ident\":" + employeeIdent + ",\"gmt_before\":" + GetSecondsTimeStamp() + ",\"message_id_not\":[],\"limit\":40},\"id\":" + GetTimeStamp() + "}";
-                byte[] bytes = Encoding.UTF8.GetBytes(s);
-                httpWebRequest.ContentLength = bytes.Length;
-                Stream requestStream = httpWebRequest.GetRequestStream();
-                requestStream.Write(bytes, 0, bytes.Length);
-                requestStream.Close();
-                response = (HttpWebResponse)httpWebRequest.GetResponse();
+                return null;
             }
-            catch (WebException ex)
+
+            int startIndex = responseBody.IndexOf("{\"frmView\"", StringComparison.Ordinal);
+            if (startIndex < 0)
             {
-                if (ex.Status != WebExceptionStatus.ProtocolError)
-                {
-                    return false;
-                }
-                response = (HttpWebResponse)ex.Response;
+                return null;
             }
-            catch (Exception)
+
+            string formJson = responseBody.Substring(startIndex);
+            int endIndex = formJson.IndexOf("};", StringComparison.Ordinal);
+            if (endIndex < 0)
             {
-                if (response != null)
-                {
-                    response.Close();
-                }
-                return false;
+                return null;
             }
-            return true;
+
+            return formJson.Substring(0, endIndex + 1);
+        }
+
+        private HomeJson DeserializeHomeJson(string responseBody)
+        {
+            if (string.IsNullOrWhiteSpace(responseBody))
+            {
+                return null;
+            }
+
+            return JsonConvert.DeserializeObject<HomeJson>(responseBody.Replace("\"\"", "\""));
         }
     }
 }
