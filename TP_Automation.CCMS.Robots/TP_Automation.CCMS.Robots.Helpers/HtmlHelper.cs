@@ -10,7 +10,7 @@ namespace TP_Automation.CCMS.Robots.Helpers
 
 		public HtmlHelper(string html)
 		{
-			document.LoadHtml(html);
+			document.LoadHtml(html ?? string.Empty);
 		}
 
 		public IEnumerable<HtmlNode> GetElementsByTagName(string tagName)
@@ -119,10 +119,6 @@ namespace TP_Automation.CCMS.Robots.Helpers
 				}
 				foreach (HtmlAttribute item in (IEnumerable<HtmlAttribute>)attributes)
 				{
-					if (item.Name != null && item.Name.Equals(propertyName))
-					{
-						string text = "";
-					}
 					if (item.Name != null && item.Name.Equals(propertyName) && item.Value.Equals(propertyValue))
 					{
 						htmlNode = node;
