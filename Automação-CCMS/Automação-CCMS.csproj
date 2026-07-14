@@ -16,6 +16,7 @@
     <ProjectReference Include="..\TP_Automation.CCMS.Robots\TP_Automation.CCMS.Robots.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="System.Configuration" />
     <Reference Include="System.Security" />
   </ItemGroup>
 </Project>

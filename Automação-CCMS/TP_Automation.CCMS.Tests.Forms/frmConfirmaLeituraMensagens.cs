@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Configuration;
 using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,6 +15,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 {
 	public class frmConfirmaLeituraMensagens : Form
 	{
+		private const int DefaultMessageCheckIntervalMinutes = 5;
+
 		private List<Mensagem> Mensagens = new List<Mensagem>();
 
 		private bool executando;
@@ -53,9 +56,21 @@ namespace TP_Automation.CCMS.Tests.Forms
 		public frmConfirmaLeituraMensagens()
 		{
 			InitializeComponent();
+			ConfigurarIntervaloChecagemMensagens();
 			CarregarCredenciais();
 			this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 			this.FormClosing += frmConfirmaLeituraMensagens_FormClosing;
+		}
+
+		private void ConfigurarIntervaloChecagemMensagens()
+		{
+			int intervaloMinutos;
+			if (!int.TryParse(ConfigurationManager.AppSettings["CCMS.MessageCheckIntervalMinutes"], out intervaloMinutos) || intervaloMinutos <= 0)
+			{
+				intervaloMinutos = DefaultMessageCheckIntervalMinutes;
+			}
+
+			tmrUpdate.Interval = intervaloMinutos * 60 * 1000;
 		}
 
 		private void CarregarCredenciais()
