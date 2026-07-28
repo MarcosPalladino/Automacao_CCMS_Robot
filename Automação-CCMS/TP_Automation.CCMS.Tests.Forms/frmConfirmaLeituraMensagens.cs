@@ -28,6 +28,10 @@ namespace TP_Automation.CCMS.Tests.Forms
 
 		private int processadas;
 
+		private DateTime? ultimaExecucao;
+
+		private DateTime proximaExecucao;
+
 		private CancellationTokenSource ctsExecucao;
 
 		private readonly CredentialStore credentialStore = new CredentialStore();
@@ -56,6 +60,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 
 		private GroupBox grmConteudo;
 
+		private SplitContainer splConteudo;
+
 		private TextBox txtConteudo;
 
 		private StatusStrip sttStatus;
@@ -63,6 +69,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 		private System.Windows.Forms.Timer tmrUpdate;
 
 		private ToolStripStatusLabel lblStatus;
+
+		private ToolStripStatusLabel lblExecucoes;
 
 		private ToolStripProgressBar prgProgresso;
 
@@ -74,6 +82,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 			CarregarCredenciais();
 			this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 			this.FormClosing += frmConfirmaLeituraMensagens_FormClosing;
+			proximaExecucao = DateTime.Now.AddMilliseconds(tmrUpdate.Interval);
+			AtualizarRotuloExecucoes();
 		}
 
 		private void CriarTabelaMensagens()
@@ -84,10 +94,15 @@ namespace TP_Automation.CCMS.Tests.Forms
 			tabelaMensagens.Columns.Add("Assunto", typeof(string));
 			tabelaMensagens.Columns.Add("Confirmação", typeof(string));
 			tabelaMensagens.Columns.Add("Status", typeof(string));
+			tabelaMensagens.DefaultView.Sort = "Data DESC";
 
 			dgvMensagens.DataSource = tabelaMensagens;
+			dgvMensagens.Columns["ID"].Width = 90;
+			dgvMensagens.Columns["Data"].Width = 115;
 			dgvMensagens.Columns["Data"].DefaultCellStyle.Format = "dd/MM/yyyy HH:mm";
 			dgvMensagens.Columns["Assunto"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+			dgvMensagens.Columns["Confirmação"].Width = 100;
+			dgvMensagens.Columns["Status"].Width = 90;
 		}
 
 		private void ConfigurarIntervaloChecagemMensagens()
@@ -215,6 +230,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 					ctsExecucao = null;
 				}
 				executando = false;
+				ultimaExecucao = DateTime.Now;
+				AtualizarRotuloExecucoes();
 			}
 		}
 
@@ -265,6 +282,10 @@ namespace TP_Automation.CCMS.Tests.Forms
 				if (string.Equals(row["ID"] as string, mensagem.Ident, StringComparison.Ordinal) && (row["Status"] as string) == "Pendente")
 				{
 					row["Status"] = ObterStatusMensagem(mensagem);
+					if (mensagem.LeituraConfirmada)
+					{
+						row["Confirmação"] = "Confirmada";
+					}
 					break;
 				}
 			}
@@ -287,13 +308,15 @@ namespace TP_Automation.CCMS.Tests.Forms
 			return mensagem.LeituraConfirmada ? "Confirmada" : "Capturada";
 		}
 
-		private void dgvMensagens_CellClick(object sender, DataGridViewCellEventArgs e)
+		private void dgvMensagens_SelectionChanged(object sender, EventArgs e)
 		{
-			if (e.RowIndex >= 0)
+			if (dgvMensagens.CurrentRow == null)
 			{
-				string ident = dgvMensagens.Rows[e.RowIndex].Cells["ID"].Value?.ToString();
-				ExibirConteudoMensagem(ident);
+				return;
 			}
+
+			string ident = dgvMensagens.CurrentRow.Cells["ID"].Value?.ToString();
+			ExibirConteudoMensagem(ident);
 		}
 
 		private void ExibirConteudoMensagem(string ident)
@@ -303,6 +326,13 @@ namespace TP_Automation.CCMS.Tests.Forms
 			{
 				return;
 			}
+
+			string titulo = mensagem.Titulo ?? string.Empty;
+			if (titulo.Length > 70)
+			{
+				titulo = titulo.Substring(0, 70) + "...";
+			}
+			grmConteudo.Text = string.IsNullOrEmpty(titulo) ? "Conteudo" : "Conteudo - " + titulo;
 
 			if (!string.IsNullOrEmpty(mensagem.ErroCaptura))
 			{
@@ -321,6 +351,12 @@ namespace TP_Automation.CCMS.Tests.Forms
 		private void AtualizaStatus(string texto)
 		{
 			lblStatus.Text = DateTime.Now.ToString("HH:mm") + " - " + texto;
+		}
+
+		private void AtualizarRotuloExecucoes()
+		{
+			string ultima = ultimaExecucao.HasValue ? ultimaExecucao.Value.ToString("HH:mm") : "-";
+			lblExecucoes.Text = "Ultima execucao: " + ultima + "  |  Proxima: " + proximaExecucao.ToString("HH:mm");
 		}
 
 		protected override void Dispose(bool disposing)
@@ -347,12 +383,18 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.grpControles = new System.Windows.Forms.GroupBox();
 			this.grpMensagens = new System.Windows.Forms.GroupBox();
 			this.grmConteudo = new System.Windows.Forms.GroupBox();
+			this.splConteudo = new System.Windows.Forms.SplitContainer();
 			this.sttStatus = new System.Windows.Forms.StatusStrip();
 			this.lblStatus = new System.Windows.Forms.ToolStripStatusLabel();
+			this.lblExecucoes = new System.Windows.Forms.ToolStripStatusLabel();
 			this.prgProgresso = new System.Windows.Forms.ToolStripProgressBar();
 			this.txtConteudo = new System.Windows.Forms.TextBox();
 			this.tmrUpdate = new System.Windows.Forms.Timer(this.components);
 			((System.ComponentModel.ISupportInitialize)(this.dgvMensagens)).BeginInit();
+			((System.ComponentModel.ISupportInitialize)(this.splConteudo)).BeginInit();
+			this.splConteudo.Panel1.SuspendLayout();
+			this.splConteudo.Panel2.SuspendLayout();
+			this.splConteudo.SuspendLayout();
 			this.grpControles.SuspendLayout();
 			this.grpMensagens.SuspendLayout();
 			this.grmConteudo.SuspendLayout();
@@ -362,42 +404,40 @@ namespace TP_Automation.CCMS.Tests.Forms
 			// lblUsuario
 			//
 			this.lblUsuario.AutoSize = true;
-			this.lblUsuario.Location = new System.Drawing.Point(15, 22);
+			this.lblUsuario.Location = new System.Drawing.Point(15, 26);
 			this.lblUsuario.Name = "lblUsuario";
-			this.lblUsuario.Size = new System.Drawing.Size(46, 13);
 			this.lblUsuario.TabIndex = 0;
 			this.lblUsuario.Text = "Usuario:";
 			//
 			// lblSenha
 			//
 			this.lblSenha.AutoSize = true;
-			this.lblSenha.Location = new System.Drawing.Point(15, 45);
+			this.lblSenha.Location = new System.Drawing.Point(15, 55);
 			this.lblSenha.Name = "lblSenha";
-			this.lblSenha.Size = new System.Drawing.Size(41, 13);
 			this.lblSenha.TabIndex = 1;
 			this.lblSenha.Text = "Senha:";
 			//
 			// txtUsuario
 			//
-			this.txtUsuario.Location = new System.Drawing.Point(67, 19);
+			this.txtUsuario.Location = new System.Drawing.Point(75, 23);
 			this.txtUsuario.Name = "txtUsuario";
-			this.txtUsuario.Size = new System.Drawing.Size(162, 20);
+			this.txtUsuario.Size = new System.Drawing.Size(180, 23);
 			this.txtUsuario.TabIndex = 2;
 			//
 			// txtSenha
 			//
-			this.txtSenha.Location = new System.Drawing.Point(67, 42);
+			this.txtSenha.Location = new System.Drawing.Point(75, 52);
 			this.txtSenha.Name = "txtSenha";
 			this.txtSenha.PasswordChar = '*';
-			this.txtSenha.Size = new System.Drawing.Size(162, 20);
+			this.txtSenha.Size = new System.Drawing.Size(180, 23);
 			this.txtSenha.TabIndex = 3;
 			//
 			// btnExecutar
 			//
-			this.btnExecutar.Location = new System.Drawing.Point(235, 19);
+			this.btnExecutar.Location = new System.Drawing.Point(270, 22);
 			this.btnExecutar.Name = "btnExecutar";
-			this.btnExecutar.Size = new System.Drawing.Size(87, 43);
-			this.btnExecutar.TabIndex = 4;
+			this.btnExecutar.Size = new System.Drawing.Size(95, 53);
+			this.btnExecutar.TabIndex = 5;
 			this.btnExecutar.Text = "Executar";
 			this.btnExecutar.UseVisualStyleBackColor = true;
 			this.btnExecutar.Click += new System.EventHandler(this.btnExecutar_Click);
@@ -405,9 +445,9 @@ namespace TP_Automation.CCMS.Tests.Forms
 			// btnCancelar
 			//
 			this.btnCancelar.Enabled = false;
-			this.btnCancelar.Location = new System.Drawing.Point(328, 19);
+			this.btnCancelar.Location = new System.Drawing.Point(371, 22);
 			this.btnCancelar.Name = "btnCancelar";
-			this.btnCancelar.Size = new System.Drawing.Size(87, 43);
+			this.btnCancelar.Size = new System.Drawing.Size(95, 53);
 			this.btnCancelar.TabIndex = 6;
 			this.btnCancelar.Text = "Cancelar";
 			this.btnCancelar.UseVisualStyleBackColor = true;
@@ -416,10 +456,9 @@ namespace TP_Automation.CCMS.Tests.Forms
 			// chkConfirmarLeitura
 			//
 			this.chkConfirmarLeitura.AutoSize = true;
-			this.chkConfirmarLeitura.Location = new System.Drawing.Point(67, 68);
+			this.chkConfirmarLeitura.Location = new System.Drawing.Point(75, 81);
 			this.chkConfirmarLeitura.Name = "chkConfirmarLeitura";
-			this.chkConfirmarLeitura.Size = new System.Drawing.Size(101, 17);
-			this.chkConfirmarLeitura.TabIndex = 5;
+			this.chkConfirmarLeitura.TabIndex = 4;
 			this.chkConfirmarLeitura.Text = "Confirmar leitura";
 			this.chkConfirmarLeitura.UseVisualStyleBackColor = true;
 			//
@@ -427,14 +466,16 @@ namespace TP_Automation.CCMS.Tests.Forms
 			//
 			this.dgvMensagens.AllowUserToAddRows = false;
 			this.dgvMensagens.AllowUserToDeleteRows = false;
+			this.dgvMensagens.AllowUserToResizeRows = false;
 			this.dgvMensagens.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
 			this.dgvMensagens.Dock = System.Windows.Forms.DockStyle.Fill;
-			this.dgvMensagens.Location = new System.Drawing.Point(3, 16);
+			this.dgvMensagens.MultiSelect = false;
 			this.dgvMensagens.Name = "dgvMensagens";
 			this.dgvMensagens.ReadOnly = true;
-			this.dgvMensagens.Size = new System.Drawing.Size(629, 104);
-			this.dgvMensagens.TabIndex = 6;
-			this.dgvMensagens.CellClick += new System.Windows.Forms.DataGridViewCellEventHandler(this.dgvMensagens_CellClick);
+			this.dgvMensagens.RowHeadersVisible = false;
+			this.dgvMensagens.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+			this.dgvMensagens.TabIndex = 0;
+			this.dgvMensagens.SelectionChanged += new System.EventHandler(this.dgvMensagens_SelectionChanged);
 			//
 			// grpControles
 			//
@@ -446,53 +487,61 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.grpControles.Controls.Add(this.btnCancelar);
 			this.grpControles.Controls.Add(this.txtSenha);
 			this.grpControles.Dock = System.Windows.Forms.DockStyle.Top;
-			this.grpControles.Location = new System.Drawing.Point(0, 0);
 			this.grpControles.Name = "grpControles";
-			this.grpControles.Size = new System.Drawing.Size(635, 94);
-			this.grpControles.TabIndex = 7;
+			this.grpControles.Size = new System.Drawing.Size(834, 108);
+			this.grpControles.TabIndex = 0;
 			this.grpControles.TabStop = false;
 			this.grpControles.Text = "Controles";
 			//
 			// grpMensagens
 			//
 			this.grpMensagens.Controls.Add(this.dgvMensagens);
-			this.grpMensagens.Dock = System.Windows.Forms.DockStyle.Top;
-			this.grpMensagens.Location = new System.Drawing.Point(0, 94);
+			this.grpMensagens.Dock = System.Windows.Forms.DockStyle.Fill;
 			this.grpMensagens.Name = "grpMensagens";
-			this.grpMensagens.Size = new System.Drawing.Size(635, 123);
-			this.grpMensagens.TabIndex = 8;
+			this.grpMensagens.TabIndex = 0;
 			this.grpMensagens.TabStop = false;
 			this.grpMensagens.Text = "Mensagens";
 			//
 			// grmConteudo
 			//
-			this.grmConteudo.Controls.Add(this.sttStatus);
 			this.grmConteudo.Controls.Add(this.txtConteudo);
 			this.grmConteudo.Dock = System.Windows.Forms.DockStyle.Fill;
-			this.grmConteudo.Location = new System.Drawing.Point(0, 217);
 			this.grmConteudo.Name = "grmConteudo";
-			this.grmConteudo.Size = new System.Drawing.Size(635, 206);
-			this.grmConteudo.TabIndex = 9;
+			this.grmConteudo.TabIndex = 0;
 			this.grmConteudo.TabStop = false;
 			this.grmConteudo.Text = "Conteudo";
+			//
+			// splConteudo
+			//
+			this.splConteudo.Dock = System.Windows.Forms.DockStyle.Fill;
+			this.splConteudo.Name = "splConteudo";
+			this.splConteudo.Orientation = System.Windows.Forms.Orientation.Horizontal;
+			this.splConteudo.Panel1.Controls.Add(this.grpMensagens);
+			this.splConteudo.Panel2.Controls.Add(this.grmConteudo);
+			this.splConteudo.Panel1MinSize = 100;
+			this.splConteudo.Panel2MinSize = 100;
+			this.splConteudo.SplitterDistance = 180;
+			this.splConteudo.TabIndex = 1;
 			//
 			// sttStatus
 			//
 			this.sttStatus.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
 			this.lblStatus,
-			this.prgProgresso});
-			this.sttStatus.Location = new System.Drawing.Point(3, 181);
+			this.prgProgresso,
+			this.lblExecucoes});
 			this.sttStatus.Name = "sttStatus";
-			this.sttStatus.Size = new System.Drawing.Size(629, 22);
-			this.sttStatus.TabIndex = 1;
-			this.sttStatus.Text = "statusStrip1";
+			this.sttStatus.TabIndex = 2;
 			//
 			// lblStatus
 			//
 			this.lblStatus.Name = "lblStatus";
-			this.lblStatus.Size = new System.Drawing.Size(0, 17);
 			this.lblStatus.Spring = true;
 			this.lblStatus.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+			//
+			// lblExecucoes
+			//
+			this.lblExecucoes.Name = "lblExecucoes";
+			this.lblExecucoes.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Left;
 			//
 			// prgProgresso
 			//
@@ -506,12 +555,10 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.txtConteudo.Dock = System.Windows.Forms.DockStyle.Fill;
 			this.txtConteudo.Font = new System.Drawing.Font("Segoe UI", 10F);
 			this.txtConteudo.ForeColor = System.Drawing.SystemColors.WindowText;
-			this.txtConteudo.Location = new System.Drawing.Point(3, 16);
 			this.txtConteudo.Multiline = true;
 			this.txtConteudo.Name = "txtConteudo";
 			this.txtConteudo.ReadOnly = true;
 			this.txtConteudo.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
-			this.txtConteudo.Size = new System.Drawing.Size(629, 187);
 			this.txtConteudo.TabIndex = 0;
 			//
 			// tmrUpdate
@@ -522,15 +569,21 @@ namespace TP_Automation.CCMS.Tests.Forms
 			//
 			// frmConfirmaLeituraMensagens
 			//
-			this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
-			this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-			this.ClientSize = new System.Drawing.Size(635, 423);
-			this.Controls.Add(this.grmConteudo);
-			this.Controls.Add(this.grpMensagens);
+			this.AutoScaleDimensions = new System.Drawing.SizeF(96F, 96F);
+			this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi;
+			this.ClientSize = new System.Drawing.Size(834, 561);
+			this.Font = new System.Drawing.Font("Segoe UI", 9F);
+			this.MinimumSize = new System.Drawing.Size(700, 500);
+			this.Controls.Add(this.splConteudo);
+			this.Controls.Add(this.sttStatus);
 			this.Controls.Add(this.grpControles);
 			this.Name = "frmConfirmaLeituraMensagens";
 			this.Text = "Mensagens CCMS";
 			((System.ComponentModel.ISupportInitialize)(this.dgvMensagens)).EndInit();
+			this.splConteudo.Panel1.ResumeLayout(false);
+			this.splConteudo.Panel2.ResumeLayout(false);
+			((System.ComponentModel.ISupportInitialize)(this.splConteudo)).EndInit();
+			this.splConteudo.ResumeLayout(false);
 			this.grpControles.ResumeLayout(false);
 			this.grpControles.PerformLayout();
 			this.grpMensagens.ResumeLayout(false);
@@ -539,10 +592,13 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.sttStatus.ResumeLayout(false);
 			this.sttStatus.PerformLayout();
 			this.ResumeLayout(false);
+			this.PerformLayout();
 		}
 
 		private async void tmrUpdate_Tick(object sender, EventArgs e)
 		{
+			proximaExecucao = DateTime.Now.AddMilliseconds(tmrUpdate.Interval);
+			AtualizarRotuloExecucoes();
 			await ExecutarAutomacaoAsync();
 		}
 	}
