@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Configuration;
 using System.Data;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using TP_Automation.CCMS.Tests;
@@ -19,7 +20,15 @@ namespace TP_Automation.CCMS.Tests.Forms
 
 		private List<Mensagem> Mensagens = new List<Mensagem>();
 
+		private DataTable tabelaMensagens;
+
 		private bool executando;
+
+		private int totalMensagens;
+
+		private int processadas;
+
+		private CancellationTokenSource ctsExecucao;
 
 		private readonly CredentialStore credentialStore = new CredentialStore();
 
@@ -35,6 +44,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 
 		private Button btnExecutar;
 
+		private Button btnCancelar;
+
 		private CheckBox chkConfirmarLeitura;
 
 		private DataGridView dgvMensagens;
@@ -49,17 +60,34 @@ namespace TP_Automation.CCMS.Tests.Forms
 
 		private StatusStrip sttStatus;
 
-		private Timer tmrUpdate;
+		private System.Windows.Forms.Timer tmrUpdate;
 
 		private ToolStripStatusLabel lblStatus;
+
+		private ToolStripProgressBar prgProgresso;
 
 		public frmConfirmaLeituraMensagens()
 		{
 			InitializeComponent();
+			CriarTabelaMensagens();
 			ConfigurarIntervaloChecagemMensagens();
 			CarregarCredenciais();
 			this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 			this.FormClosing += frmConfirmaLeituraMensagens_FormClosing;
+		}
+
+		private void CriarTabelaMensagens()
+		{
+			tabelaMensagens = new DataTable();
+			tabelaMensagens.Columns.Add("ID", typeof(string));
+			tabelaMensagens.Columns.Add("Data", typeof(DateTime));
+			tabelaMensagens.Columns.Add("Assunto", typeof(string));
+			tabelaMensagens.Columns.Add("Confirmação", typeof(string));
+			tabelaMensagens.Columns.Add("Status", typeof(string));
+
+			dgvMensagens.DataSource = tabelaMensagens;
+			dgvMensagens.Columns["Data"].DefaultCellStyle.Format = "dd/MM/yyyy HH:mm";
+			dgvMensagens.Columns["Assunto"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
 		}
 
 		private void ConfigurarIntervaloChecagemMensagens()
@@ -90,6 +118,15 @@ namespace TP_Automation.CCMS.Tests.Forms
 			await ExecutarAutomacaoAsync();
 		}
 
+		private void btnCancelar_Click(object sender, EventArgs e)
+		{
+			if (executando && ctsExecucao != null && !ctsExecucao.IsCancellationRequested)
+			{
+				ctsExecucao.Cancel();
+				AtualizaStatus("Cancelando ao final da mensagem atual...");
+			}
+		}
+
 		private async Task ExecutarAutomacaoAsync()
 		{
 			if (executando)
@@ -112,9 +149,24 @@ namespace TP_Automation.CCMS.Tests.Forms
 			{
 				executando = true;
 				btnExecutar.Enabled = false;
-				AtualizaStatus("Executando a automacao...");
+				btnCancelar.Enabled = true;
+				ctsExecucao = new CancellationTokenSource();
+				CancellationToken token = ctsExecucao.Token;
+				totalMensagens = 0;
+				processadas = 0;
+				AtualizaStatus("Autenticando no CCMS...");
 
-				CapturaMensagensResult capturaMensagensResult = await Task.Run(() => new CapturaMensagensInterface().CapturaMensagens(usuario, senha, confirmarLeitura));
+				IProgress<List<Mensagem>> progressoLista = new Progress<List<Mensagem>>(PreencherGridCabecalhos);
+				IProgress<Mensagem> progressoMensagem = new Progress<Mensagem>(AtualizarMensagemProcessada);
+
+				CapturaMensagensResult capturaMensagensResult = await Task.Run(() => new CapturaMensagensInterface().CapturaMensagens(
+					usuario,
+					senha,
+					confirmarLeitura,
+					lista => progressoLista.Report(lista),
+					mensagem => progressoMensagem.Report(mensagem),
+					token));
+
 				if (!capturaMensagensResult.ProcessOk)
 				{
 					AtualizaStatus("Falha ao executar a automacao: " + (capturaMensagensResult.Msg ?? capturaMensagensResult.MsgCatch));
@@ -123,14 +175,30 @@ namespace TP_Automation.CCMS.Tests.Forms
 
 				if (capturaMensagensResult.Mensagens == null || capturaMensagensResult.Mensagens.Count == 0)
 				{
-					AtualizaStatus("Nao foi localizada nenhuma mensagem");
+					if (totalMensagens == 0)
+					{
+						AtualizaStatus(capturaMensagensResult.Cancelado ? "Processo cancelado pelo usuario" : "Nao foi localizada nenhuma mensagem");
+					}
+					else
+					{
+						AtualizaStatus("Processo cancelado pelo usuario");
+					}
 					return;
 				}
 
-				AtualizaStatus("Preenchendo os resultados...");
-				Mensagens = capturaMensagensResult.Mensagens;
-				PreencherGridMensagens(Mensagens);
-				AtualizaStatus("Processo finalizado com sucesso");
+				int erros = capturaMensagensResult.Mensagens.Count(x => !string.IsNullOrEmpty(x.ErroCaptura));
+				if (capturaMensagensResult.Cancelado)
+				{
+					AtualizaStatus("Processo cancelado pelo usuario apos " + capturaMensagensResult.Mensagens.Count + " de " + totalMensagens + " mensagens");
+				}
+				else if (erros > 0)
+				{
+					AtualizaStatus("Processo finalizado com " + erros + " erro(s) em " + capturaMensagensResult.Mensagens.Count + " mensagens");
+				}
+				else
+				{
+					AtualizaStatus("Processo finalizado com sucesso - " + capturaMensagensResult.Mensagens.Count + " mensagens");
+				}
 			}
 			catch (Exception ex)
 			{
@@ -139,6 +207,13 @@ namespace TP_Automation.CCMS.Tests.Forms
 			finally
 			{
 				btnExecutar.Enabled = true;
+				btnCancelar.Enabled = false;
+				prgProgresso.Visible = false;
+				if (ctsExecucao != null)
+				{
+					ctsExecucao.Dispose();
+					ctsExecucao = null;
+				}
 				executando = false;
 			}
 		}
@@ -148,41 +223,98 @@ namespace TP_Automation.CCMS.Tests.Forms
 			return string.IsNullOrEmpty(txtUsuario.Text) || string.IsNullOrEmpty(txtSenha.Text);
 		}
 
-		private void PreencherGridMensagens(List<Mensagem> mensagens)
+		private void PreencherGridCabecalhos(List<Mensagem> mensagens)
 		{
-			dgvMensagens.Columns.Clear();
-			DataTable dataTable = new DataTable();
-			DataColumn column = new DataColumn("ID");
-			DataColumn column2 = new DataColumn("Data");
-			DataColumn column3 = new DataColumn("Assunto");
-			dataTable.Columns.Add(column);
-			dataTable.Columns.Add(column2);
-			dataTable.Columns.Add(column3);
+			Mensagens = new List<Mensagem>(mensagens ?? new List<Mensagem>());
+			totalMensagens = Mensagens.Count;
+			processadas = 0;
 
-			foreach (Mensagem mensagem in mensagens)
+			tabelaMensagens.Rows.Clear();
+			foreach (Mensagem mensagem in Mensagens)
 			{
-				DataRow row = dataTable.NewRow();
-				row[column] = mensagem.Ident ?? string.Empty;
-				row[column2] = mensagem.Data.ToString("dd/MM/yyyy HH:mm:ss");
-				row[column3] = mensagem.Titulo ?? string.Empty;
-				dataTable.Rows.Add(row);
+				tabelaMensagens.Rows.Add(
+					mensagem.Ident ?? string.Empty,
+					mensagem.Data,
+					mensagem.Titulo ?? string.Empty,
+					mensagem.NecessitaConfirmacaoDeLeitura ? "Requer leitura" : "-",
+					"Pendente");
 			}
 
-			dgvMensagens.DataSource = dataTable;
-			dgvMensagens.AutoResizeColumns();
-			dgvMensagens.Refresh();
+			prgProgresso.Minimum = 0;
+			prgProgresso.Maximum = Math.Max(totalMensagens, 1);
+			prgProgresso.Value = 0;
+			prgProgresso.Visible = totalMensagens > 0;
+			AtualizaStatus("Login OK - " + totalMensagens + " mensagens localizadas, capturando conteudo...");
+		}
+
+		private void AtualizarMensagemProcessada(Mensagem mensagem)
+		{
+			if (mensagem == null)
+			{
+				return;
+			}
+
+			int indice = Mensagens.FindIndex(x => string.Equals(x.Ident, mensagem.Ident, StringComparison.Ordinal));
+			if (indice >= 0)
+			{
+				Mensagens[indice] = mensagem;
+			}
+
+			foreach (DataRow row in tabelaMensagens.Rows)
+			{
+				if (string.Equals(row["ID"] as string, mensagem.Ident, StringComparison.Ordinal) && (row["Status"] as string) == "Pendente")
+				{
+					row["Status"] = ObterStatusMensagem(mensagem);
+					break;
+				}
+			}
+
+			processadas++;
+			if (processadas <= prgProgresso.Maximum)
+			{
+				prgProgresso.Value = processadas;
+			}
+			AtualizaStatus("Mensagem " + processadas + " de " + totalMensagens + " processada");
+		}
+
+		private string ObterStatusMensagem(Mensagem mensagem)
+		{
+			if (!string.IsNullOrEmpty(mensagem.ErroCaptura))
+			{
+				return "Erro";
+			}
+
+			return mensagem.LeituraConfirmada ? "Confirmada" : "Capturada";
 		}
 
 		private void dgvMensagens_CellClick(object sender, DataGridViewCellEventArgs e)
 		{
 			if (e.RowIndex >= 0)
 			{
-				string ident = dgvMensagens.Rows[e.RowIndex].Cells[0].Value?.ToString();
-				Mensagem mensagem = Mensagens.FirstOrDefault(x => string.Equals(x.Ident, ident, StringComparison.Ordinal));
-				if (mensagem != null)
-				{
-					txtConteudo.Text = (mensagem.Conteudo ?? string.Empty).Replace("\r\n", Environment.NewLine).Replace("\t", "    ");
-				}
+				string ident = dgvMensagens.Rows[e.RowIndex].Cells["ID"].Value?.ToString();
+				ExibirConteudoMensagem(ident);
+			}
+		}
+
+		private void ExibirConteudoMensagem(string ident)
+		{
+			Mensagem mensagem = Mensagens.FirstOrDefault(x => string.Equals(x.Ident, ident, StringComparison.Ordinal));
+			if (mensagem == null)
+			{
+				return;
+			}
+
+			if (!string.IsNullOrEmpty(mensagem.ErroCaptura))
+			{
+				txtConteudo.Text = "Falha ao capturar esta mensagem:" + Environment.NewLine + mensagem.ErroCaptura;
+			}
+			else if (string.IsNullOrEmpty(mensagem.Conteudo))
+			{
+				txtConteudo.Text = "Conteudo ainda nao capturado...";
+			}
+			else
+			{
+				txtConteudo.Text = mensagem.Conteudo.Replace("\r\n", Environment.NewLine).Replace("\t", "    ");
 			}
 		}
 
@@ -209,6 +341,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.txtUsuario = new System.Windows.Forms.TextBox();
 			this.txtSenha = new System.Windows.Forms.TextBox();
 			this.btnExecutar = new System.Windows.Forms.Button();
+			this.btnCancelar = new System.Windows.Forms.Button();
 			this.chkConfirmarLeitura = new System.Windows.Forms.CheckBox();
 			this.dgvMensagens = new System.Windows.Forms.DataGridView();
 			this.grpControles = new System.Windows.Forms.GroupBox();
@@ -216,6 +349,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.grmConteudo = new System.Windows.Forms.GroupBox();
 			this.sttStatus = new System.Windows.Forms.StatusStrip();
 			this.lblStatus = new System.Windows.Forms.ToolStripStatusLabel();
+			this.prgProgresso = new System.Windows.Forms.ToolStripProgressBar();
 			this.txtConteudo = new System.Windows.Forms.TextBox();
 			this.tmrUpdate = new System.Windows.Forms.Timer(this.components);
 			((System.ComponentModel.ISupportInitialize)(this.dgvMensagens)).BeginInit();
@@ -268,6 +402,17 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.btnExecutar.UseVisualStyleBackColor = true;
 			this.btnExecutar.Click += new System.EventHandler(this.btnExecutar_Click);
 			//
+			// btnCancelar
+			//
+			this.btnCancelar.Enabled = false;
+			this.btnCancelar.Location = new System.Drawing.Point(328, 19);
+			this.btnCancelar.Name = "btnCancelar";
+			this.btnCancelar.Size = new System.Drawing.Size(87, 43);
+			this.btnCancelar.TabIndex = 6;
+			this.btnCancelar.Text = "Cancelar";
+			this.btnCancelar.UseVisualStyleBackColor = true;
+			this.btnCancelar.Click += new System.EventHandler(this.btnCancelar_Click);
+			//
 			// chkConfirmarLeitura
 			//
 			this.chkConfirmarLeitura.AutoSize = true;
@@ -298,6 +443,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.grpControles.Controls.Add(this.chkConfirmarLeitura);
 			this.grpControles.Controls.Add(this.lblSenha);
 			this.grpControles.Controls.Add(this.btnExecutar);
+			this.grpControles.Controls.Add(this.btnCancelar);
 			this.grpControles.Controls.Add(this.txtSenha);
 			this.grpControles.Dock = System.Windows.Forms.DockStyle.Top;
 			this.grpControles.Location = new System.Drawing.Point(0, 0);
@@ -333,7 +479,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 			// sttStatus
 			//
 			this.sttStatus.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
-			this.lblStatus});
+			this.lblStatus,
+			this.prgProgresso});
 			this.sttStatus.Location = new System.Drawing.Point(3, 181);
 			this.sttStatus.Name = "sttStatus";
 			this.sttStatus.Size = new System.Drawing.Size(629, 22);
@@ -344,14 +491,26 @@ namespace TP_Automation.CCMS.Tests.Forms
 			//
 			this.lblStatus.Name = "lblStatus";
 			this.lblStatus.Size = new System.Drawing.Size(0, 17);
+			this.lblStatus.Spring = true;
+			this.lblStatus.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+			//
+			// prgProgresso
+			//
+			this.prgProgresso.Name = "prgProgresso";
+			this.prgProgresso.Size = new System.Drawing.Size(150, 16);
+			this.prgProgresso.Visible = false;
 			//
 			// txtConteudo
 			//
+			this.txtConteudo.BackColor = System.Drawing.SystemColors.Window;
 			this.txtConteudo.Dock = System.Windows.Forms.DockStyle.Fill;
-			this.txtConteudo.Enabled = false;
+			this.txtConteudo.Font = new System.Drawing.Font("Segoe UI", 10F);
+			this.txtConteudo.ForeColor = System.Drawing.SystemColors.WindowText;
 			this.txtConteudo.Location = new System.Drawing.Point(3, 16);
 			this.txtConteudo.Multiline = true;
 			this.txtConteudo.Name = "txtConteudo";
+			this.txtConteudo.ReadOnly = true;
+			this.txtConteudo.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
 			this.txtConteudo.Size = new System.Drawing.Size(629, 187);
 			this.txtConteudo.TabIndex = 0;
 			//
@@ -382,9 +541,9 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.ResumeLayout(false);
 		}
 
-		private void tmrUpdate_Tick(object sender, EventArgs e)
+		private async void tmrUpdate_Tick(object sender, EventArgs e)
 		{
-			btnExecutar_Click(null, EventArgs.Empty);
+			await ExecutarAutomacaoAsync();
 		}
 	}
 }

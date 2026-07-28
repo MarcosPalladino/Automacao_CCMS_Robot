@@ -17,76 +17,34 @@ namespace TP_Automation.CCMS.Robots.Request
 			cookieContainer = sessao;
 		}
 
-		internal CapturaMensagensResult CapturaMensagens(List<Mensagem> mensagens, bool confirmarLeitura = false)
+		internal CapturaMensagensResult CapturaMensagens(List<Mensagem> mensagens, bool confirmarLeitura = false, Action<Mensagem> onMensagemProcessada = null, CancellationToken cancellationToken = default(CancellationToken))
 		{
 			CapturaMensagensResult capturaMensagensResult = new CapturaMensagensResult();
 			try
 			{
-				HttpWebResponse response = null;
 				capturaMensagensResult.Mensagens = new List<Mensagem>();
 
 				foreach (Mensagem mensagen in mensagens ?? new List<Mensagem>())
 				{
+					if (cancellationToken.IsCancellationRequested)
+					{
+						capturaMensagensResult.Cancelado = true;
+						break;
+					}
+
 					if (string.IsNullOrEmpty(mensagen.Ident))
 					{
 						continue;
 					}
 
-					if (!Request_CapturaTextoMensagem(mensagen.EmployeeIdent, mensagen.Ident, out response))
-					{
-						capturaMensagensResult.ProcessOk = false;
-						capturaMensagensResult.Msg = BuildRequestErrorMessage("Falha ao enviar o request de carregamento da mensagem");
-						return capturaMensagensResult;
-					}
-
-					string text = GetResponseBody(response);
-					response.Close();
-
-					string messageHtml = ExtractMessageHtml(text);
-					if (string.IsNullOrEmpty(messageHtml))
-					{
-						capturaMensagensResult.ProcessOk = false;
-						capturaMensagensResult.Msg = BuildUnexpectedResponseMessage("Falha ao capturar o conteudo da mensagem no HTML", text);
-						return capturaMensagensResult;
-					}
-
-					HtmlHelper htmlHelper = new HtmlHelper(messageHtml);
-					Mensagem mensagem = new Mensagem
-					{
-						Ident = mensagen.Ident,
-						EmployeeIdent = mensagen.EmployeeIdent,
-						Data = mensagen.Data,
-						Titulo = mensagen.Titulo,
-						NecessitaConfirmacaoDeLeitura = mensagen.NecessitaConfirmacaoDeLeitura,
-						Conteudo = WebUtility.HtmlDecode(htmlHelper.document.DocumentNode.InnerText)
-					};
-
-					if (confirmarLeitura)
-					{
-						if (!Request_ConfirmarLeitura(mensagen.EmployeeIdent, mensagen.Ident, out response))
-						{
-							capturaMensagensResult.ProcessOk = false;
-							capturaMensagensResult.Msg = BuildRequestErrorMessage("Falha ao realizar a confirmacao de leitura da mensagem");
-							return capturaMensagensResult;
-						}
-
-						text = GetResponseBody(response);
-						response.Close();
-
-						Thread.Sleep(3200);
-
-						if (!Request_FinalizaConfirmacaoLeitura(mensagen.EmployeeIdent, mensagen.Ident, out response))
-						{
-							capturaMensagensResult.ProcessOk = false;
-							capturaMensagensResult.Msg = BuildRequestErrorMessage("Falha ao realizar a finalizacao da confirmacao de leitura da mensagem");
-							return capturaMensagensResult;
-						}
-
-						text = GetResponseBody(response);
-						response.Close();
-					}
-
+					Mensagem mensagem = ProcessarMensagem(mensagen, confirmarLeitura);
 					capturaMensagensResult.Mensagens.Add(mensagem);
+					if (!string.IsNullOrEmpty(mensagem.ErroCaptura))
+					{
+						capturaMensagensResult.ErroDetalhado = AppendErro(capturaMensagensResult.ErroDetalhado, mensagen.Ident, mensagem.ErroCaptura);
+					}
+
+					onMensagemProcessada?.Invoke(mensagem);
 				}
 
 				capturaMensagensResult.Sessao = cookieContainer;
@@ -96,9 +54,82 @@ namespace TP_Automation.CCMS.Robots.Request
 			{
 				capturaMensagensResult.ProcessOk = false;
 				capturaMensagensResult.MsgCatch = ex.Message;
+				capturaMensagensResult.ErroDetalhado = AppendErro(capturaMensagensResult.ErroDetalhado, "geral", ex.ToString());
 			}
 
 			return capturaMensagensResult;
+		}
+
+		private Mensagem ProcessarMensagem(Mensagem mensagen, bool confirmarLeitura)
+		{
+			Mensagem mensagem = new Mensagem
+			{
+				Ident = mensagen.Ident,
+				EmployeeIdent = mensagen.EmployeeIdent,
+				Data = mensagen.Data,
+				Titulo = mensagen.Titulo,
+				NecessitaConfirmacaoDeLeitura = mensagen.NecessitaConfirmacaoDeLeitura
+			};
+
+			try
+			{
+				HttpWebResponse response;
+				if (!Request_CapturaTextoMensagem(mensagen.EmployeeIdent, mensagen.Ident, out response))
+				{
+					mensagem.ErroCaptura = BuildRequestErrorMessage("Falha ao enviar o request de carregamento da mensagem");
+					return mensagem;
+				}
+
+				string text = GetResponseBody(response);
+				response.Close();
+
+				string messageHtml = ExtractMessageHtml(text);
+				if (string.IsNullOrEmpty(messageHtml))
+				{
+					mensagem.ErroCaptura = BuildUnexpectedResponseMessage("Falha ao capturar o conteudo da mensagem no HTML", text);
+					return mensagem;
+				}
+
+				HtmlHelper htmlHelper = new HtmlHelper(messageHtml);
+				mensagem.Conteudo = WebUtility.HtmlDecode(htmlHelper.document.DocumentNode.InnerText);
+				mensagem.CapturadaComSucesso = true;
+
+				if (confirmarLeitura)
+				{
+					if (!Request_ConfirmarLeitura(mensagen.EmployeeIdent, mensagen.Ident, out response))
+					{
+						mensagem.ErroCaptura = BuildRequestErrorMessage("Falha ao realizar a confirmacao de leitura da mensagem");
+						return mensagem;
+					}
+
+					GetResponseBody(response);
+					response.Close();
+
+					Thread.Sleep(3200);
+
+					if (!Request_FinalizaConfirmacaoLeitura(mensagen.EmployeeIdent, mensagen.Ident, out response))
+					{
+						mensagem.ErroCaptura = BuildRequestErrorMessage("Falha ao realizar a finalizacao da confirmacao de leitura da mensagem");
+						return mensagem;
+					}
+
+					GetResponseBody(response);
+					response.Close();
+					mensagem.LeituraConfirmada = true;
+				}
+			}
+			catch (Exception ex)
+			{
+				mensagem.ErroCaptura = ex.Message + Environment.NewLine + ex;
+			}
+
+			return mensagem;
+		}
+
+		private static string AppendErro(string erros, string ident, string erro)
+		{
+			string linha = "[" + ident + "] " + erro;
+			return string.IsNullOrEmpty(erros) ? linha : erros + Environment.NewLine + linha;
 		}
 
 		private string ExtractMessageHtml(string html)

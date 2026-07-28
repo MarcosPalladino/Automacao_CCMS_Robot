@@ -39,5 +39,23 @@ namespace TP_Automation.CCMS.Robots.Model
 			get;
 			set;
 		}
+
+		public bool CapturadaComSucesso
+		{
+			get;
+			set;
+		}
+
+		public bool LeituraConfirmada
+		{
+			get;
+			set;
+		}
+
+		public string ErroCaptura
+		{
+			get;
+			set;
+		}
 	}
 }

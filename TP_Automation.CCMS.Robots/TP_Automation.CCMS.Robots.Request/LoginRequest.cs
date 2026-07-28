@@ -92,16 +92,25 @@ namespace TP_Automation.CCMS.Robots.Request
                                 continue;
                             }
 
-                            Mensagem mensagem = new Mensagem
+                            try
                             {
-                                Ident = item.Anchor.Data.Ident,
-                                EmployeeIdent = item.EmployeeIdent.ToString(),
-                                Data = Convert.ToDateTime(item.WhenFull.ToString("yyyy-MM-dd HH:mm:ss")),
-                                Titulo = WebUtility.HtmlDecode(item.Message.Subject),
-                                NecessitaConfirmacaoDeLeitura = item.Message.From?.Contains("Needs Acknowledged") ?? false
-                            };
+                                Mensagem mensagem = new Mensagem
+                                {
+                                    Ident = item.Anchor.Data.Ident,
+                                    EmployeeIdent = item.EmployeeIdent.ToString(),
+                                    Data = item.WhenFull.DateTime,
+                                    Titulo = WebUtility.HtmlDecode(item.Message.Subject),
+                                    NecessitaConfirmacaoDeLeitura = item.Message.From?.Contains("Needs Acknowledged") ?? false
+                                };
 
-                            loginResult.Mensagens.Add(mensagem);
+                                loginResult.Mensagens.Add(mensagem);
+                            }
+                            catch (Exception exItem)
+                            {
+                                string ident = item.Anchor.Data.Ident ?? "?";
+                                string linha = "[" + ident + "] " + exItem;
+                                loginResult.ErroDetalhado = string.IsNullOrEmpty(loginResult.ErroDetalhado) ? linha : loginResult.ErroDetalhado + Environment.NewLine + linha;
+                            }
                         }
                     }
                 }
@@ -112,6 +121,7 @@ namespace TP_Automation.CCMS.Robots.Request
             {
                 loginResult.ProcessOk = false;
                 loginResult.MsgCatch = ex.Message;
+                loginResult.ErroDetalhado = ex.ToString();
             }
 
             return loginResult;

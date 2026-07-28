@@ -19,5 +19,17 @@ namespace TP_Automation.CCMS.Robots.Result
 			get;
 			set;
 		}
+
+		public string ErroDetalhado
+		{
+			get;
+			set;
+		}
+
+		public bool Cancelado
+		{
+			get;
+			set;
+		}
 	}
 }
