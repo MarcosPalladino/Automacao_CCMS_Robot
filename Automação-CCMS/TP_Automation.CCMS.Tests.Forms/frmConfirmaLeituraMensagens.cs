@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Configuration;
 using System.Data;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Serilog;
 using TP_Automation.CCMS.Tests;
 using TP_Automation.CCMS.Robots.Interface;
 using TP_Automation.CCMS.Robots.Model;
@@ -67,6 +69,8 @@ namespace TP_Automation.CCMS.Tests.Forms
 		private StatusStrip sttStatus;
 
 		private System.Windows.Forms.Timer tmrUpdate;
+
+		private System.Windows.Forms.Timer tmrRetry;
 
 		private ToolStripStatusLabel lblStatus;
 
@@ -142,7 +146,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			}
 		}
 
-		private async Task ExecutarAutomacaoAsync()
+		private async Task ExecutarAutomacaoAsync(bool automatico = false, bool ehRetry = false)
 		{
 			if (executando)
 			{
@@ -153,12 +157,21 @@ namespace TP_Automation.CCMS.Tests.Forms
 			if (ValidaCampos())
 			{
 				AtualizaStatus("Necessario preencher todos os campos");
+				if (automatico)
+				{
+					Log.Warning("Execucao automatica abortada: credenciais nao preenchidas");
+				}
 				return;
 			}
 
 			string usuario = txtUsuario.Text;
 			string senha = txtSenha.Text;
 			bool confirmarLeitura = chkConfirmarLeitura.Checked;
+			string origem = automatico ? (ehRetry ? "retry" : "timer") : "manual";
+			Stopwatch cronometro = Stopwatch.StartNew();
+			bool processoOk = false;
+			bool cancelado = false;
+			Log.Information("Execucao iniciada (origem: {Origem}, confirmarLeitura: {ConfirmarLeitura})", origem, confirmarLeitura);
 
 			try
 			{
@@ -182,9 +195,16 @@ namespace TP_Automation.CCMS.Tests.Forms
 					mensagem => progressoMensagem.Report(mensagem),
 					token));
 
+				processoOk = capturaMensagensResult.ProcessOk;
+				cancelado = capturaMensagensResult.Cancelado;
+
 				if (!capturaMensagensResult.ProcessOk)
 				{
 					AtualizaStatus("Falha ao executar a automacao: " + (capturaMensagensResult.Msg ?? capturaMensagensResult.MsgCatch));
+					Log.Error("Falha ao executar a automacao: {Msg}{NovaLinha}{Detalhe}",
+						capturaMensagensResult.Msg ?? capturaMensagensResult.MsgCatch,
+						Environment.NewLine,
+						capturaMensagensResult.ErroDetalhado ?? "sem detalhe");
 					return;
 				}
 
@@ -209,6 +229,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 				else if (erros > 0)
 				{
 					AtualizaStatus("Processo finalizado com " + erros + " erro(s) em " + capturaMensagensResult.Mensagens.Count + " mensagens");
+					Log.Warning("Detalhe dos erros por mensagem:{NovaLinha}{Detalhe}", Environment.NewLine, capturaMensagensResult.ErroDetalhado ?? "sem detalhe");
 				}
 				else
 				{
@@ -218,9 +239,14 @@ namespace TP_Automation.CCMS.Tests.Forms
 			catch (Exception ex)
 			{
 				AtualizaStatus("Falha ao executar a automacao: " + ex.Message);
+				Log.Error(ex, "Excecao nao tratada na execucao da automacao");
 			}
 			finally
 			{
+				cronometro.Stop();
+				Log.Information("Execucao finalizada (origem: {Origem}, sucesso: {Sucesso}, cancelada: {Cancelada}, duracao: {Duracao}s, mensagens: {Processadas}/{Total})",
+					origem, processoOk, cancelado, (int)cronometro.Elapsed.TotalSeconds, processadas, totalMensagens);
+
 				btnExecutar.Enabled = true;
 				btnCancelar.Enabled = false;
 				prgProgresso.Visible = false;
@@ -232,6 +258,13 @@ namespace TP_Automation.CCMS.Tests.Forms
 				executando = false;
 				ultimaExecucao = DateTime.Now;
 				AtualizarRotuloExecucoes();
+
+				if (!processoOk && !cancelado && automatico && !ehRetry)
+				{
+					Log.Warning("Execucao automatica falhou - nova tentativa em 30 segundos");
+					AtualizaStatus("Falha na execucao automatica - nova tentativa em 30 segundos");
+					tmrRetry.Start();
+				}
 			}
 		}
 
@@ -262,6 +295,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			prgProgresso.Value = 0;
 			prgProgresso.Visible = totalMensagens > 0;
 			AtualizaStatus("Login OK - " + totalMensagens + " mensagens localizadas, capturando conteudo...");
+			Log.Information("Login OK - {Total} mensagens localizadas", totalMensagens);
 		}
 
 		private void AtualizarMensagemProcessada(Mensagem mensagem)
@@ -296,6 +330,15 @@ namespace TP_Automation.CCMS.Tests.Forms
 				prgProgresso.Value = processadas;
 			}
 			AtualizaStatus("Mensagem " + processadas + " de " + totalMensagens + " processada");
+
+			if (!string.IsNullOrEmpty(mensagem.ErroCaptura))
+			{
+				Log.Warning("Mensagem {Ident} com erro ({Titulo}): {Erro}", mensagem.Ident, mensagem.Titulo, mensagem.ErroCaptura);
+			}
+			else
+			{
+				Log.Information("Mensagem {Ident} {Status} ({Titulo})", mensagem.Ident, ObterStatusMensagem(mensagem).ToLowerInvariant(), mensagem.Titulo);
+			}
 		}
 
 		private string ObterStatusMensagem(Mensagem mensagem)
@@ -390,6 +433,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.prgProgresso = new System.Windows.Forms.ToolStripProgressBar();
 			this.txtConteudo = new System.Windows.Forms.TextBox();
 			this.tmrUpdate = new System.Windows.Forms.Timer(this.components);
+			this.tmrRetry = new System.Windows.Forms.Timer(this.components);
 			((System.ComponentModel.ISupportInitialize)(this.dgvMensagens)).BeginInit();
 			((System.ComponentModel.ISupportInitialize)(this.splConteudo)).BeginInit();
 			this.splConteudo.Panel1.SuspendLayout();
@@ -567,6 +611,11 @@ namespace TP_Automation.CCMS.Tests.Forms
 			this.tmrUpdate.Interval = 300000;
 			this.tmrUpdate.Tick += new System.EventHandler(this.tmrUpdate_Tick);
 			//
+			// tmrRetry
+			//
+			this.tmrRetry.Interval = 30000;
+			this.tmrRetry.Tick += new System.EventHandler(this.tmrRetry_Tick);
+			//
 			// frmConfirmaLeituraMensagens
 			//
 			this.AutoScaleDimensions = new System.Drawing.SizeF(96F, 96F);
@@ -599,7 +648,13 @@ namespace TP_Automation.CCMS.Tests.Forms
 		{
 			proximaExecucao = DateTime.Now.AddMilliseconds(tmrUpdate.Interval);
 			AtualizarRotuloExecucoes();
-			await ExecutarAutomacaoAsync();
+			await ExecutarAutomacaoAsync(true);
+		}
+
+		private async void tmrRetry_Tick(object sender, EventArgs e)
+		{
+			tmrRetry.Stop();
+			await ExecutarAutomacaoAsync(true, true);
 		}
 	}
 }

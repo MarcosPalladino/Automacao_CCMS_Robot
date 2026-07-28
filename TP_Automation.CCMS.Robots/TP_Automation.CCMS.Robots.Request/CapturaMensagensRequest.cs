@@ -94,7 +94,7 @@ namespace TP_Automation.CCMS.Robots.Request
 				mensagem.Conteudo = WebUtility.HtmlDecode(htmlHelper.document.DocumentNode.InnerText);
 				mensagem.CapturadaComSucesso = true;
 
-				if (confirmarLeitura)
+				if (confirmarLeitura && mensagem.NecessitaConfirmacaoDeLeitura)
 				{
 					if (!Request_ConfirmarLeitura(mensagen.EmployeeIdent, mensagen.Ident, out response))
 					{
