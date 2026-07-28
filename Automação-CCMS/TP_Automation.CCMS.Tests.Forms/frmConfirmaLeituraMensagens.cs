@@ -86,6 +86,7 @@ namespace TP_Automation.CCMS.Tests.Forms
 			CarregarCredenciais();
 			this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 			this.FormClosing += frmConfirmaLeituraMensagens_FormClosing;
+			this.Load += frmConfirmaLeituraMensagens_Load;
 			proximaExecucao = DateTime.Now.AddMilliseconds(tmrUpdate.Interval);
 			AtualizarRotuloExecucoes();
 		}
@@ -130,6 +131,11 @@ namespace TP_Automation.CCMS.Tests.Forms
 		private void frmConfirmaLeituraMensagens_FormClosing(object sender, FormClosingEventArgs e)
 		{
 			credentialStore.Save(txtUsuario.Text, txtSenha.Text);
+		}
+
+		private void frmConfirmaLeituraMensagens_Load(object sender, EventArgs e)
+		{
+			splConteudo.SplitterDistance = (int)(splConteudo.Height * 0.40);
 		}
 
 		private async void btnExecutar_Click(object sender, EventArgs e)
