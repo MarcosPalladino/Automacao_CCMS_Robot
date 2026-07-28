@@ -216,7 +216,7 @@ namespace TP_Automation.CCMS.Robots.Request
 
 				using (StreamReader streamReader = new StreamReader(responseStream, Encoding.UTF8))
 				{
-					return WebUtility.HtmlDecode(streamReader.ReadToEnd());
+					return streamReader.ReadToEnd();
 				}
 			}
 		}

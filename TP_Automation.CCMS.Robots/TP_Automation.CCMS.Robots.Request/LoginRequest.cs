@@ -97,7 +97,7 @@ namespace TP_Automation.CCMS.Robots.Request
                                 Ident = item.Anchor.Data.Ident,
                                 EmployeeIdent = item.EmployeeIdent.ToString(),
                                 Data = Convert.ToDateTime(item.WhenFull.ToString("yyyy-MM-dd HH:mm:ss")),
-                                Titulo = item.Message.Subject,
+                                Titulo = WebUtility.HtmlDecode(item.Message.Subject),
                                 NecessitaConfirmacaoDeLeitura = item.Message.From?.Contains("Needs Acknowledged") ?? false
                             };
 
@@ -197,7 +197,7 @@ namespace TP_Automation.CCMS.Robots.Request
                 return null;
             }
 
-            return JsonConvert.DeserializeObject<HomeJson>(responseBody.Replace("\"\"", "\""));
+            return JsonConvert.DeserializeObject<HomeJson>(responseBody);
         }
     }
 }

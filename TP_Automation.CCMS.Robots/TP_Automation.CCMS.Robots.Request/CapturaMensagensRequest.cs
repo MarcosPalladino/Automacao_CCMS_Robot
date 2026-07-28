@@ -58,7 +58,7 @@ namespace TP_Automation.CCMS.Robots.Request
 						Data = mensagen.Data,
 						Titulo = mensagen.Titulo,
 						NecessitaConfirmacaoDeLeitura = mensagen.NecessitaConfirmacaoDeLeitura,
-						Conteudo = htmlHelper.document.DocumentNode.InnerText
+						Conteudo = WebUtility.HtmlDecode(htmlHelper.document.DocumentNode.InnerText)
 					};
 
 					if (confirmarLeitura)
